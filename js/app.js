@@ -7,7 +7,9 @@
   const Store = globalThis.XiaomanStore;
   const Charts = globalThis.XiaomanCharts;
   const Export = globalThis.XiaomanExport;
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
+  const PRIVACY_STORAGE_KEY = 'xiaoman-ledger:privacy:v1';
+  const MONEY_MASK = '••••';
 
   const main = document.getElementById('main');
   const tabbar = document.getElementById('tabbar');
@@ -50,15 +52,17 @@
     lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><circle cx="12" cy="15.5" r="1" fill="currentColor" stroke="none"/><path d="M12 16.5v1.4"/>',
     shield: '<path d="M12 3 5 5.6v5.8c0 4.2 2.7 7.7 7 9.6 4.3-1.9 7-5.4 7-9.6V5.6L12 3Z"/><path d="m8.8 11.8 2.2 2.2 4.2-4.3"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.3 2"/>',
+    eye: '<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 6.1A10.8 10.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17.2 17.2 0 0 1-3.2 4M6.2 6.4A17.2 17.2 0 0 0 2.5 12s3.5 6 9.5 6a10.2 10.2 0 0 0 4.6-1.1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   };
 
   const TYPE_HINTS = {
-    cash: '支付宝、微信、银行卡、现金等日常可用资金。',
+    cash: '电子钱包、银行卡、现金等日常可用资金。',
     investment: '基金、证券等投资资产；填写账户总市值或总资产。',
-    debt: 'iPhone 分期、其他欠款等剩余未还金额。',
+    debt: '分期、其他欠款等剩余未还金额。',
   };
   const GROUP_HINTS = {
-    cash: '支付宝、微信、银行卡和现金的月末余额',
+    cash: '银行卡、电子钱包和现金的月末余额',
     investment: '填写总市值或总资产，含现金和持仓，不要重复计算',
     debt: '填写月末剩余未还金额',
   };
@@ -67,14 +71,18 @@
 
   let state;
   let loadError = null;
+  let migratedFrom = null;
   try {
-    state = Store.loadState();
+    const loaded = Store.loadStateWithMeta();
+    state = loaded.state;
+    migratedFrom = loaded.migratedFrom;
   } catch (err) {
     loadError = err;
     state = Store.createInitialState();
     console.error('读取本地账本失败', err);
   }
   let storageOk = Store.storageAvailable();
+  let privacyMode = readPrivacyPreference();
   let swState = 'checking';
   let currentRoute = { name: 'home' };
   let monthCtx = null;
@@ -104,7 +112,40 @@
     return `<svg class="icon${extraClass ? ' ' + extraClass : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   }
 
+  function readPrivacyPreference() {
+    try {
+      return window.localStorage.getItem(PRIVACY_STORAGE_KEY) === '1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function savePrivacyPreference() {
+    try {
+      window.localStorage.setItem(PRIVACY_STORAGE_KEY, privacyMode ? '1' : '0');
+    } catch (err) {
+      /* 隐私开关仍可在本次会话内生效，不因存储不可用而报错。 */
+    }
+  }
+
+  function applyPrivacyState() {
+    document.body.classList.toggle('privacy-on', privacyMode);
+  }
+
+  function togglePrivacyMode() {
+    if (pendingSave) flushSave();
+    privacyMode = !privacyMode;
+    savePrivacyPreference();
+    applyPrivacyState();
+    renderApp({ preserveScroll: true });
+    showToast(privacyMode ? '已开启隐私模式' : '已显示金额');
+  }
+
   function formatMoney(cents, options) {
+    if (privacyMode) {
+      const opts = options || {};
+      return `${opts.symbol === false ? '' : '¥'}${MONEY_MASK}`;
+    }
     return Store.formatMoney(cents, options);
   }
 
@@ -369,6 +410,7 @@
   }
 
   function topbar(title, rightHtml) {
+    const privacyButton = `<button type="button" class="icon-button privacy-toggle" data-privacy-toggle aria-label="${privacyMode ? '显示金额' : '隐藏金额'}" aria-pressed="${privacyMode ? 'true' : 'false'}">${icon(privacyMode ? 'eyeOff' : 'eye')}</button>`;
     return `<header class="topbar">
       <div class="topbar-brand">
         <img class="brand-logo" src="icons/favicon.svg" alt="" width="40" height="40">
@@ -377,7 +419,7 @@
           <h1 class="page-title">${escapeHtml(title)}</h1>
         </div>
       </div>
-      ${rightHtml ? `<div class="topbar-right">${rightHtml}</div>` : ''}
+      <div class="topbar-right">${rightHtml || ''}${privacyButton}</div>
     </header>`;
   }
 
@@ -592,8 +634,20 @@
       }
     }
 
+    const migrationNotice = migratedFrom
+      ? `<a class="card backup-reminder migration-notice" href="#/settings" id="migration-notice">
+          <span class="reminder-icon">${icon('info')}</span>
+          <span class="reminder-text">
+            <strong>已读取旧版账本</strong>
+            <small>数据已安全兼容；首次修改前建议先导出 JSON 备份</small>
+          </span>
+          <span class="reminder-arrow">${icon('chevronRight')}</span>
+        </a>`
+      : '';
+
     return topbar('总览', `<span class="today-chip">${todayLabel()}</span>`) + `<div class="view-stack">
       ${hero}
+      ${migrationNotice}
       ${monthCard}
       ${backupReminder}
       <p class="privacy-line">${icon('lock')} 无需账号 · 数据只保存在这台设备</p>
@@ -607,16 +661,54 @@
         pendingScrollTarget = 'data-section';
       });
     }
+    const migration = document.getElementById('migration-notice');
+    if (migration) {
+      migration.addEventListener('click', () => {
+        pendingScrollTarget = 'data-section';
+      });
+    }
   }
 
   /* ------------------------------------------------------------------ */
   /* Monthly record                                                      */
   /* ------------------------------------------------------------------ */
 
+  function ensureMonthCategoryMaps(model) {
+    if (!model.incomes || typeof model.incomes !== 'object') model.incomes = {};
+    if (!model.expenses || typeof model.expenses !== 'object') model.expenses = {};
+    if (!model.investedPrincipal || typeof model.investedPrincipal !== 'object') model.investedPrincipal = {};
+    Store.listCategories(state, 'income').forEach((category) => {
+      if (!hasOwn(model.incomes, category.id)) model.incomes[category.id] = 0;
+    });
+    Store.listCategories(state, 'expense').forEach((category) => {
+      if (!hasOwn(model.expenses, category.id)) model.expenses[category.id] = 0;
+    });
+    model.income = Store.sumCategoryValues(model.incomes);
+    return model;
+  }
+
+  function categoryAmountRowsHtml(kind, categories, values) {
+    return categories.map((category) => {
+      const meta = Store.categoryIconMeta(category.icon, kind);
+      const cents = values && hasOwn(values, category.id) ? values[category.id] : 0;
+      const inputId = `${kind}-${category.id}`;
+      return `<div class="amount-row">
+        <span class="row-icon tone-${meta.tone}">${icon(meta.icon)}</span>
+        <label class="row-label" for="${escapeHtml(inputId)}">${escapeHtml(category.name)}</label>
+        <div class="money-input">
+          <span class="currency">¥</span>
+          <input class="amount-input" id="${escapeHtml(inputId)}" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="0.00" data-field="${kind}" data-category="${escapeHtml(category.id)}" value="${escapeHtml(Store.formatNumberInput(cents))}" aria-label="${escapeHtml(category.name)}">
+        </div>
+      </div>`;
+    }).join('');
+  }
+
   function buildMonthContext(ym) {
     const existing = state.months[ym] || null;
     const prefillKey = Store.latestRecordedMonthBefore(state, ym);
     const prefillRecord = prefillKey ? state.months[prefillKey] : null;
+    const incomeCategories = Store.listCategories(state, 'income');
+    const expenseCategories = Store.listCategories(state, 'expense');
     const accounts = Store.listAccounts(state, { includeArchived: true }).filter((account) => {
       if (!account.archivedAt) return true;
       return !!(existing && existing.balances && hasOwn(existing.balances, account.id));
@@ -624,20 +716,30 @@
 
     let model;
     if (existing) {
-      model = existing;
+      model = ensureMonthCategoryMaps(existing);
     } else {
       const balances = {};
+      const investedPrincipal = {};
       for (const account of accounts) {
         if (account.archivedAt) continue;
         const priorValue = prefillRecord && prefillRecord.balances && hasOwn(prefillRecord.balances, account.id)
           ? prefillRecord.balances[account.id]
           : 0;
         balances[account.id] = Number.isFinite(Number(priorValue)) ? Number(priorValue) : 0;
+        if (account.type === 'investment' && prefillRecord && prefillRecord.investedPrincipal && hasOwn(prefillRecord.investedPrincipal, account.id)) {
+          investedPrincipal[account.id] = Number(prefillRecord.investedPrincipal[account.id]) || 0;
+        }
       }
+      const incomes = {};
+      incomeCategories.forEach((category) => { incomes[category.id] = 0; });
+      const expenses = {};
+      expenseCategories.forEach((category) => { expenses[category.id] = 0; });
       model = {
         income: 0,
-        expenses: Store.emptyExpenses(),
+        incomes,
+        expenses,
         balances,
+        investedPrincipal,
         createdAt: null,
         updatedAt: null,
       };
@@ -648,6 +750,8 @@
       exists: !!existing,
       model,
       accounts,
+      incomeCategories,
+      expenseCategories,
       prefillKey,
       previousCalendarKey: Store.previousMonth(ym),
     };
@@ -667,7 +771,6 @@
       ? 'error'
       : (pendingSave ? 'saving' : (!storageOk ? 'unavailable' : (ctx.exists ? 'saved' : 'idle')));
     const saveChip = `<span class="save-chip" id="save-status">${saveChipContent(initialSaveKind, ctx.exists ? ctx.model.updatedAt : null)}</span>`;
-    const incomeText = Store.formatNumberInput(ctx.model.income || 0);
 
     let accountInputIndex = 0;
     const groupsHtml = Store.ACCOUNT_TYPE_ORDER.map((type) => {
@@ -684,7 +787,7 @@
           return `<div class="amount-row${account.archivedAt ? ' is-archived' : ''}">
             <label class="row-label row-label-account" for="${inputId}">
               <span>${escapeHtml(account.name)}</span>
-              ${account.archivedAt ? '<span class="tiny-badge">已归档</span>' : ''}
+              ${account.archivedAt ? '<span class="tiny-badge">已隐藏</span>' : ''}
             </label>
             <div class="money-input">
               <span class="currency">¥</span>
@@ -706,17 +809,8 @@
       </div>`;
     }).join('');
 
-    const expenseRows = Store.EXPENSE_CATEGORIES.map((category) => {
-      const cents = ctx.model.expenses && hasOwn(ctx.model.expenses, category.key) ? ctx.model.expenses[category.key] : 0;
-      return `<div class="amount-row">
-        <span class="row-icon tone-${category.tone}">${icon(category.icon)}</span>
-        <label class="row-label" for="expense-${category.key}">${category.label}</label>
-        <div class="money-input">
-          <span class="currency">¥</span>
-          <input class="amount-input" id="expense-${category.key}" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="0.00" data-field="expense" data-category="${category.key}" value="${escapeHtml(Store.formatNumberInput(cents))}" aria-label="${category.label}">
-        </div>
-      </div>`;
-    }).join('');
+    const incomeRows = categoryAmountRowsHtml('income', ctx.incomeCategories, ctx.model.incomes) || '<p class="empty-category-note">还没有收入分类，请先到设置添加。</p>';
+    const expenseRows = categoryAmountRowsHtml('expense', ctx.expenseCategories, ctx.model.expenses) || '<p class="empty-category-note">还没有支出分类，请先到设置添加。</p>';
 
     return topbar('月度记录', saveChip) + `<div class="view-stack">
       <div class="month-switcher">
@@ -733,20 +827,10 @@
       <section class="form-section">
         <div class="section-heading">
           <h2>本月收入</h2>
-          <span class="section-meta">所有收入合计</span>
+          <span class="section-meta">按分类填写</span>
         </div>
-        <div class="card income-card">
-          <div class="income-head">
-            <span class="row-icon tone-green">${icon('wallet')}</span>
-            <div class="income-head-text">
-              <label class="field-label" for="income-input">工资及其他收入</label>
-              <p>税后工资、奖金、兼职等所有收入</p>
-            </div>
-          </div>
-          <div class="money-input money-input-xl">
-            <span class="currency">¥</span>
-            <input class="amount-input amount-input-xl" id="income-input" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="0.00" data-field="income" value="${escapeHtml(incomeText)}" aria-label="工资及其他收入">
-          </div>
+        <div class="card form-card">
+          <div class="amount-rows">${incomeRows}</div>
         </div>
       </section>
 
@@ -842,7 +926,10 @@
     const ctx = monthCtx;
     if (!ctx) return 0;
     const field = input.dataset.field;
-    if (field === 'income') return Number(ctx.model.income) || 0;
+    if (field === 'income') {
+      if (!input.dataset.category) return Number(ctx.model.income) || 0;
+      return Number(ctx.model.incomes && ctx.model.incomes[input.dataset.category]) || 0;
+    }
     if (field === 'expense') return Number(ctx.model.expenses && ctx.model.expenses[input.dataset.category]) || 0;
     if (field === 'balance') return Number(ctx.model.balances && ctx.model.balances[input.dataset.account]) || 0;
     return 0;
@@ -865,8 +952,10 @@
       const now = Store.nowISO();
       const record = {
         income: Number(ctx.model.income) || 0,
-        expenses: { ...ctx.model.expenses },
-        balances: { ...ctx.model.balances },
+        incomes: { ...(ctx.model.incomes || {}) },
+        expenses: { ...(ctx.model.expenses || {}) },
+        balances: { ...(ctx.model.balances || {}) },
+        investedPrincipal: { ...(ctx.model.investedPrincipal || {}) },
         createdAt: now,
         updatedAt: now,
       };
@@ -874,13 +963,18 @@
       ctx.model = record;
       ctx.exists = true;
     }
-    if (!ctx.model.expenses) ctx.model.expenses = Store.emptyExpenses();
+    ensureMonthCategoryMaps(ctx.model);
     if (!ctx.model.balances) ctx.model.balances = {};
 
     const field = input.dataset.field;
-    if (field === 'income') ctx.model.income = cents;
-    else if (field === 'expense') ctx.model.expenses[input.dataset.category] = cents;
-    else if (field === 'balance') ctx.model.balances[input.dataset.account] = cents;
+    if (field === 'income') {
+      ctx.model.incomes[input.dataset.category] = cents;
+      ctx.model.income = Store.sumCategoryValues(ctx.model.incomes);
+    } else if (field === 'expense') {
+      ctx.model.expenses[input.dataset.category] = cents;
+    } else if (field === 'balance') {
+      ctx.model.balances[input.dataset.account] = cents;
+    }
     ctx.model.updatedAt = Store.nowISO();
 
     updateMonthComputed();
@@ -1045,10 +1139,11 @@
     </section>
     <p class="chart-footnote">合计按本年度已记录的 ${annual.recordedCount} 个月统计；投资盈亏可计算 ${annual.pnlMonths} 个月。</p>`;
 
-    const cashflow = Charts.cashflowChart(state, year);
-    const surplusChart = Charts.surplusChart(state, year);
-    const netWorthChart = Charts.netWorthChart(state, year);
-    const allocation = Charts.allocationChart(state, year);
+    const chartOptions = { privacy: privacyMode };
+    const cashflow = Charts.cashflowChart(state, year, chartOptions);
+    const surplusChart = Charts.surplusChart(state, year, chartOptions);
+    const netWorthChart = Charts.netWorthChart(state, year, chartOptions);
+    const allocation = Charts.allocationChart(state, year, chartOptions);
 
     const cashflowCard = `<section class="card chart-card">
       <div class="chart-head">
@@ -1145,14 +1240,43 @@
   function accountRowHtml(account, archived) {
     return `<button type="button" class="account-row" data-account-id="${escapeHtml(account.id)}">
       <span class="account-row-name">${escapeHtml(account.name)}</span>
-      ${archived ? '<span class="tiny-badge">已归档</span>' : ''}
+      ${archived ? '<span class="tiny-badge">已隐藏</span>' : ''}
       <span class="account-row-tail">${icon('chevronRight')}</span>
     </button>`;
+  }
+
+  function categoryRowHtml(kind, category) {
+    const meta = Store.categoryIconMeta(category.icon, kind);
+    return `<button type="button" class="account-row category-row" data-category-kind="${kind}" data-category-id="${escapeHtml(category.id)}">
+      <span class="row-icon tone-${meta.tone}">${icon(meta.icon)}</span>
+      <span class="account-row-name">${escapeHtml(category.name)}</span>
+      <span class="account-row-tail">${icon('chevronRight')}</span>
+    </button>`;
+  }
+
+  function categoryGroupHtml(kind, title, categories) {
+    return `<div class="account-group">
+      <div class="account-group-head">
+        <div class="account-group-title">
+          <span class="row-icon tone-${kind === 'income' ? 'green' : 'gold'}">${icon(kind === 'income' ? 'wallet' : 'card')}</span>
+          <div>
+            <h3>${title}</h3>
+            <p>${kind === 'income' ? '工资、奖金和其他收入分类' : '餐饮、交通和其他支出分类'}</p>
+          </div>
+        </div>
+        <button type="button" class="add-account-button" data-add-category="${kind}">${icon('plus')} 添加</button>
+      </div>
+      <div class="account-list">
+        ${categories.length ? categories.map((category) => categoryRowHtml(kind, category)).join('') : '<p class="empty-inline">暂无分类</p>'}
+      </div>
+    </div>`;
   }
 
   function renderSettingsHtml() {
     const activeAccounts = Store.listAccounts(state);
     const archivedAccounts = Store.listAccounts(state, { includeArchived: true }).filter((account) => account.archivedAt);
+    const incomeCategories = Store.listCategories(state, 'income');
+    const expenseCategories = Store.listCategories(state, 'expense');
     const lastBackup = state.settings && state.settings.lastBackupAt;
 
     const groupsHtml = Store.ACCOUNT_TYPE_ORDER.map((type) => {
@@ -1178,7 +1302,7 @@
     const archivedHtml = archivedAccounts.length
       ? `<details class="archived-box">
           <summary>
-            <span class="archived-summary-label">已归档账户</span>
+            <span class="archived-summary-label">已隐藏账户</span>
             <span class="count-badge">${archivedAccounts.length}</span>
             ${icon('chevronDown', 'details-chevron')}
           </summary>
@@ -1213,7 +1337,19 @@
           ${groupsHtml}
           ${archivedHtml}
         </div>
-        <p class="section-note">${icon('info')} 修改账户类型会按新类型重新汇总历史数据；彻底删除已使用的账户会改变历史总资产与净资产。</p>
+        <p class="section-note">${icon('info')} 修改账户类型会按新类型重新汇总历史数据；已被历史记录使用的账户只能隐藏，不能彻底删除，以保护历史余额。</p>
+      </section>
+
+      <section class="settings-section" id="category-section">
+        <div class="section-heading">
+          <h2>分类管理</h2>
+          <span class="section-meta">收入与支出分类</span>
+        </div>
+        <div class="card accounts-card">
+          ${categoryGroupHtml('income', '收入分类', incomeCategories)}
+          ${categoryGroupHtml('expense', '支出分类', expenseCategories)}
+        </div>
+        <p class="section-note">${icon('info')} 分类改名会影响后续新保存的记录；删除已使用的分类时，历史金额会迁移到所选分类。</p>
       </section>
 
       <section class="settings-section" id="data-section">
@@ -1293,31 +1429,38 @@
     }).join('');
 
     const usageText = isArchived
-      ? '这个账户已归档：不会出现在新的月度记录里，历史月份的余额仍保留。'
+      ? '这个账户已隐藏：不会出现在新的月度记录里，历史月份的余额仍保留。'
       : usage.count > 0
         ? `已用于 ${usage.count} 个月的余额记录。修改类型会按新类型重新汇总历史数据。`
         : '尚未在月度记录中使用。';
 
-    const actionButtons = isEdit
-      ? (isArchived
-          ? `<p class="sheet-mini-title">账户操作</p>
-             <button type="button" class="btn btn-soft btn-block" data-account-action="restore">${icon('refresh')} 恢复使用</button>
-             <button type="button" class="btn btn-danger-ghost btn-block" data-account-action="delete">${icon('trash')} 彻底删除</button>`
-          : usage.count > 0
-            ? `<p class="sheet-mini-title">账户操作</p>
-               <button type="button" class="btn btn-soft btn-block" data-account-action="archive">${icon('archive')} 归档账户</button>
-               <p class="action-hint">归档后不再出现在新的月度记录里，历史余额会保留。</p>
-               <button type="button" class="btn btn-danger-ghost btn-block" data-account-action="delete">${icon('trash')} 彻底删除（含历史余额）</button>`
-            : `<p class="sheet-mini-title">账户操作</p>
-               <button type="button" class="btn btn-danger-ghost btn-block" data-account-action="delete">${icon('trash')} 删除账户</button>`)
-      : '';
+    let actionButtons = '';
+    if (isEdit) {
+      const actionParts = ['<p class="sheet-mini-title">账户操作</p>'];
+      if (isArchived) {
+        actionParts.push(`<button type="button" class="btn btn-soft btn-block" data-account-action="restore">${icon('refresh')} 恢复显示</button>`);
+        if (usage.count === 0) {
+          actionParts.push(`<button type="button" class="btn btn-danger-ghost btn-block" data-account-action="delete">${icon('trash')} 彻底删除</button>`);
+        } else {
+          actionParts.push('<p class="action-hint">已有历史记录，只能恢复显示，不能彻底删除。</p>');
+        }
+      } else {
+        actionParts.push(`<button type="button" class="btn btn-soft btn-block" data-account-action="archive">${icon('archive')} 隐藏账户</button>`);
+        if (usage.count === 0) {
+          actionParts.push(`<button type="button" class="btn btn-danger-ghost btn-block" data-account-action="delete">${icon('trash')} 删除账户</button>`);
+        } else {
+          actionParts.push('<p class="action-hint">已有历史记录，可隐藏但不能彻底删除，以保护历史余额。</p>');
+        }
+      }
+      actionButtons = actionParts.join('');
+    }
 
     const sheet = openSheet({
       title: isEdit ? '编辑账户' : '添加账户',
       body: `<form id="account-form" novalidate>
         <div class="field-group">
           <label class="field-label" for="account-name-input">账户名称</label>
-          <input class="text-input" id="account-name-input" name="accountName" type="text" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="例如：招商银行" value="${escapeHtml(account ? account.name : '')}">
+          <input class="text-input" id="account-name-input" name="accountName" type="text" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="例如：日常账户" value="${escapeHtml(account ? account.name : '')}">
           <p class="field-error" id="account-name-error" role="alert"></p>
         </div>
         <fieldset class="type-field">
@@ -1387,22 +1530,18 @@
       }
 
       const snapshot = Store.clone(state);
-      const now = Store.nowISO();
-      if (isEdit) {
-        const target = state.accounts.find((item) => item.id === account.id);
-        if (!target) {
-          showToast('账户不存在或已删除');
-          sheet.close();
-          return;
+      try {
+        if (isEdit) {
+          Store.updateAccount(state, account.id, { name, type: selectedType });
+        } else {
+          Store.createAccount(state, { name, type: selectedType }, new Date());
         }
-        if (target.type !== selectedType) {
-          target.order = Store.nextAccountOrder(state, selectedType);
-          target.type = selectedType;
-        }
-        target.name = name;
-        target.updatedAt = now;
-      } else {
-        Store.createAccount(state, { name, type: selectedType }, new Date());
+      } catch (err) {
+        state = snapshot;
+        const message = (err && err.message) || '保存账户失败';
+        if (/名称/.test(message)) showNameError(message);
+        else showToast(message);
+        return;
       }
 
       if (!persistState()) {
@@ -1423,19 +1562,14 @@
       button.addEventListener('click', () => {
         const action = button.dataset.accountAction;
         if (action === 'restore') {
-          if (Store.activeAccountNameExists(state, account.name, null)) {
-            openNotice({
-              title: '无法恢复',
-              message: '已经有一个使用中的同名账户。请先给这个已归档账户改名并保存，然后再恢复使用。',
-            });
+          const snapshot = Store.clone(state);
+          try {
+            Store.setAccountArchived(state, account.id, false);
+          } catch (err) {
+            state = snapshot;
+            openNotice({ title: '无法恢复显示', message: (err && err.message) || '恢复账户失败' });
             return;
           }
-          const snapshot = Store.clone(state);
-          const target = state.accounts.find((item) => item.id === account.id);
-          if (!target) return;
-          target.order = Store.nextAccountOrder(state, target.type);
-          target.archivedAt = null;
-          target.updatedAt = Store.nowISO();
           if (!persistState()) {
             state = snapshot;
             sheet.close();
@@ -1447,22 +1581,25 @@
           sheet.close();
           closeAllDialogs();
           renderApp({ scrollTop: false });
-          showToast('账户已恢复使用');
+          showToast('账户已恢复显示');
           return;
         }
 
         if (action === 'archive') {
           openConfirm({
-            title: '归档账户？',
-            messageHtml: `<p>「${escapeHtml(account.name)}」将不再出现在新的月度记录里。</p><p>历史月份中的余额会保留，之后仍可在“已归档账户”中恢复使用。</p>`,
-            confirmLabel: '归档',
+            title: '隐藏账户？',
+            messageHtml: `<p>「${escapeHtml(account.name)}」将不再出现在新的月度记录里。</p><p>历史月份中的余额会保留，之后仍可在“已隐藏账户”中恢复显示。</p>`,
+            confirmLabel: '隐藏',
             cancelLabel: '取消',
             onConfirm: () => {
               const snapshot = Store.clone(state);
-              const target = state.accounts.find((item) => item.id === account.id);
-              if (!target) return;
-              target.archivedAt = Store.nowISO();
-              target.updatedAt = Store.nowISO();
+              try {
+                Store.setAccountArchived(state, account.id, true);
+              } catch (err) {
+                state = snapshot;
+                openNotice({ title: '无法隐藏账户', message: (err && err.message) || '隐藏账户失败' });
+                return;
+              }
               if (!persistState()) {
                 state = snapshot;
                 sheet.close();
@@ -1474,27 +1611,27 @@
               sheet.close();
               closeAllDialogs();
               renderApp({ scrollTop: false });
-              showToast('账户已归档');
+              showToast('账户已隐藏');
             },
           });
           return;
         }
 
         if (action === 'delete') {
-          const used = usage.count > 0;
           openConfirm({
-            title: used ? '彻底删除账户？' : '删除账户？',
-            messageHtml: used
-              ? `<p>「${escapeHtml(account.name)}」已在 ${usage.count} 个月的余额记录中使用。</p><p>彻底删除会同时清除这些月份里的账户余额，并重新计算总资产、净资产和投资盈亏。</p><p class="confirm-warning">此操作无法撤销，如有需要请先导出数据备份。</p>`
-              : `<p>「${escapeHtml(account.name)}」尚未在任何月度记录中使用，删除后无法恢复。</p>`,
-            confirmLabel: used ? '彻底删除' : '删除',
+            title: '删除账户？',
+            messageHtml: `<p>「${escapeHtml(account.name)}」尚未在任何月度记录中使用，删除后无法恢复。</p>`,
+            confirmLabel: '删除',
             cancelLabel: '取消',
             tone: 'danger',
             onConfirm: () => {
               const snapshot = Store.clone(state);
-              state.accounts = state.accounts.filter((item) => item.id !== account.id);
-              for (const month of Object.values(state.months)) {
-                if (month.balances && hasOwn(month.balances, account.id)) delete month.balances[account.id];
+              try {
+                Store.deleteAccount(state, account.id);
+              } catch (err) {
+                state = snapshot;
+                openNotice({ title: '无法删除账户', message: (err && err.message) || '删除账户失败' });
+                return;
               }
               if (!persistState()) {
                 state = snapshot;
@@ -1513,6 +1650,173 @@
         }
       });
     });
+  }
+
+  function openCategorySheet({ kind, category }) {
+    const isEdit = !!category;
+    const kindLabel = kind === 'income' ? '收入' : '支出';
+    const categories = Store.listCategories(state, kind);
+    const otherCount = categories.filter((item) => !category || item.id !== category.id).length;
+    const usage = isEdit ? Store.categoryUsage(state, kind, category.id) : { count: 0, months: [] };
+    const canDelete = isEdit && otherCount > 0;
+    const deleteArea = isEdit
+      ? `<div class="sheet-divider"></div><div class="account-actions">
+          <p class="sheet-mini-title">分类操作</p>
+          <button type="button" class="btn btn-danger-ghost btn-block" data-category-action="delete"${canDelete ? '' : ' disabled'}>${icon('trash')} 删除分类</button>
+          ${usage.count > 0 ? `<p class="action-hint">已有 ${usage.count} 个月的记录使用这个分类；删除时需要先选择迁移到哪个分类。</p>` : ''}
+          ${otherCount === 0 ? `<p class="action-hint">至少需要保留一个${kindLabel}分类。</p>` : ''}
+        </div>`
+      : '';
+
+    const sheet = openSheet({
+      title: isEdit ? `编辑${kindLabel}分类` : `添加${kindLabel}分类`,
+      body: `<form id="category-form" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="category-name-input">分类名称</label>
+          <input class="text-input" id="category-name-input" name="categoryName" type="text" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="例如：${kind === 'income' ? '奖金' : '餐饮'}" value="${escapeHtml(category ? category.name : '')}">
+          <p class="field-error" id="category-name-error" role="alert"></p>
+        </div>
+        <p class="usage-note">${isEdit ? `已有 ${usage.count} 个月的记录使用这个分类。改名后所有历史记录会显示新名称。` : '新分类会使用默认图标，并出现在月度记录中。'}</p>
+        <div class="sheet-actions">
+          <button type="submit" class="btn btn-primary btn-block">${isEdit ? '保存修改' : '添加分类'}</button>
+        </div>
+      </form>${deleteArea}`,
+    });
+
+    const dialog = sheet.dialog;
+    const form = dialog.querySelector('#category-form');
+    const nameInput = dialog.querySelector('#category-name-input');
+    const nameError = dialog.querySelector('#category-name-error');
+
+    if (!isEdit) {
+      setTimeout(() => {
+        if (dialog.open) nameInput.focus();
+      }, 120);
+    }
+
+    const showNameError = (message) => {
+      nameError.textContent = message;
+      nameInput.setAttribute('aria-invalid', 'true');
+      nameInput.focus();
+    };
+    nameInput.addEventListener('input', () => {
+      if (nameError.textContent) {
+        nameError.textContent = '';
+        nameInput.removeAttribute('aria-invalid');
+      }
+    });
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      const snapshot = Store.clone(state);
+      try {
+        if (isEdit) Store.updateCategory(state, kind, category.id, { name, icon: category.icon });
+        else Store.createCategory(state, kind, { name });
+      } catch (err) {
+        state = snapshot;
+        showNameError((err && err.message) || '保存分类失败');
+        return;
+      }
+      if (!persistState()) {
+        state = snapshot;
+        sheet.close();
+        closeAllDialogs();
+        renderApp({ scrollTop: false });
+        showToast(`保存失败：${saveErrorMessage()}`);
+        return;
+      }
+      sheet.close();
+      closeAllDialogs();
+      renderApp({ scrollTop: false });
+      showToast(isEdit ? '分类已保存' : '分类已添加');
+    });
+
+    const deleteButton = dialog.querySelector('[data-category-action="delete"]');
+    if (deleteButton) {
+      deleteButton.addEventListener('click', () => {
+        if (!Store.listCategories(state, kind).some((item) => item.id === category.id)) {
+          sheet.close();
+          showToast('分类不存在或已删除');
+          return;
+        }
+        const others = Store.listCategories(state, kind).filter((item) => item.id !== category.id);
+        const freshUsage = Store.categoryUsage(state, kind, category.id);
+        if (!others.length) {
+          openNotice({ title: '无法删除分类', message: `至少需要保留一个${kindLabel}分类。` });
+          return;
+        }
+        sheet.close();
+        if (freshUsage.count > 0) {
+          openCategoryMigrationSheet(kind, category, others, freshUsage);
+        } else {
+          openConfirm({
+            title: '删除分类？',
+            messageHtml: `<p>「${escapeHtml(category.name)}」尚未在任何月度记录中使用，删除后无法恢复。</p>`,
+            confirmLabel: '删除',
+            cancelLabel: '取消',
+            tone: 'danger',
+            onConfirm: () => deleteCategoryAndPersist(kind, category, null),
+          });
+        }
+      });
+    }
+  }
+
+  function deleteCategoryAndPersist(kind, category, targetId) {
+    const snapshot = Store.clone(state);
+    try {
+      Store.deleteCategory(state, kind, category.id, targetId);
+    } catch (err) {
+      state = snapshot;
+      openNotice({ title: '无法删除分类', message: (err && err.message) || '删除分类失败' });
+      return;
+    }
+    if (!persistState()) {
+      state = snapshot;
+      closeAllDialogs();
+      renderApp({ scrollTop: false });
+      showToast(`保存失败：${saveErrorMessage()}`);
+      return;
+    }
+    closeAllDialogs();
+    renderApp({ scrollTop: false });
+    showToast(targetId ? '分类已删除，历史金额已迁移' : '分类已删除');
+  }
+
+  function openCategoryMigrationSheet(kind, category, others, usage) {
+    const kindLabel = kind === 'income' ? '收入' : '支出';
+    const sheet = openSheet({
+      title: `迁移并删除${kindLabel}分类？`,
+      body: `<p class="confirm-text">「${escapeHtml(category.name)}」已在 ${usage.count} 个月的记录中使用。请选择一个接收历史金额的${kindLabel}分类：</p>
+        <div class="field-group">
+          <label class="field-label" for="category-target-select">迁移到</label>
+          <select class="text-input" id="category-target-select">
+            ${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}
+          </select>
+        </div>
+        <p class="confirm-warning">删除后，这些月份的分类金额会合并到所选分类；${kind === 'income' ? '总收入和结余' : '总支出和结余'}不会改变。此操作无法撤销，建议先导出数据备份。</p>`,
+      footer: `<div class="confirm-actions">
+        <button type="button" class="btn btn-soft" data-role="cancel">取消</button>
+        <button type="button" class="btn btn-danger" data-role="confirm">迁移并删除</button>
+      </div>`,
+    });
+    const dialog = sheet.dialog;
+    const cancelButton = dialog.querySelector('[data-role="cancel"]');
+    const confirmButton = dialog.querySelector('[data-role="confirm"]');
+    const select = dialog.querySelector('#category-target-select');
+    if (cancelButton) cancelButton.addEventListener('click', () => sheet.close());
+    if (confirmButton) {
+      confirmButton.addEventListener('click', () => {
+        const targetId = select ? select.value : '';
+        if (!targetId) {
+          showToast('请选择迁移目标分类');
+          return;
+        }
+        sheet.close();
+        deleteCategoryAndPersist(kind, category, targetId);
+      });
+    }
   }
 
   function downloadBlob(blob, fileName) {
@@ -1570,6 +1874,9 @@
       ? (meta.firstMonth === meta.lastMonth ? Store.monthLabel(meta.firstMonth) : `${Store.monthLabel(meta.firstMonth)} 至 ${Store.monthLabel(meta.lastMonth)}`)
       : '暂无月度记录';
     const archivedCount = meta.archivedCount || 0;
+    const categorySummary = meta.incomeCategoryCount != null
+      ? `<div><span>分类</span><strong>${meta.incomeCategoryCount} 个收入，${meta.expenseCategoryCount} 个支出</strong></div>`
+      : '';
     const replaceHtml = recovering
       ? '<p>恢复会替换这台设备上原有的账本数据（当前数据无法读取）。</p><p class="confirm-warning">如果这不是你确认要恢复的备份，请先取消。</p>'
       : `<p>恢复会替换这台设备上的全部数据（当前有 ${currentMonths} 条月度记录）。</p>${currentMonths > 0 ? '<p class="confirm-warning">如需保留当前数据，请先取消并导出备份。</p>' : ''}`;
@@ -1579,7 +1886,8 @@
       messageHtml: `<div class="restore-meta">
           <div><span>备份导出时间</span><strong>${escapeHtml(exportedAt)}</strong></div>
           <div><span>月度记录</span><strong>${meta.monthCount} 条</strong><small>${escapeHtml(range)}</small></div>
-          <div><span>账户</span><strong>${meta.accountCount} 个使用中${archivedCount ? `，${archivedCount} 个已归档` : ''}</strong></div>
+          <div><span>账户</span><strong>${meta.accountCount} 个使用中${archivedCount ? `，${archivedCount} 个已隐藏` : ''}</strong></div>
+          ${categorySummary}
         </div>
         ${replaceHtml}`,
       confirmLabel: '替换并恢复',
@@ -1641,6 +1949,16 @@
         if (account) openAccountSheet({ account });
       });
     });
+    main.querySelectorAll('[data-add-category]').forEach((button) => {
+      button.addEventListener('click', () => openCategorySheet({ kind: button.dataset.addCategory }));
+    });
+    main.querySelectorAll('[data-category-kind][data-category-id]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const kind = button.dataset.categoryKind;
+        const category = Store.listCategories(state, kind).find((item) => item.id === button.dataset.categoryId);
+        if (category) openCategorySheet({ kind, category });
+      });
+    });
     main.querySelectorAll('[data-action]').forEach((button) => {
       button.addEventListener('click', () => {
         const action = button.dataset.action;
@@ -1698,8 +2016,9 @@
 
   function retryLoadState() {
     try {
-      const next = Store.loadState();
-      state = next;
+      const loaded = Store.loadStateWithMeta();
+      state = loaded.state;
+      migratedFrom = loaded.migratedFrom;
       loadError = null;
       storageOk = Store.storageAvailable();
       lastSaveError = null;
@@ -1830,7 +2149,14 @@
       if (document.hidden && pendingSave) flushSave();
     });
     if (restoreFileInput) restoreFileInput.addEventListener('change', handleRestoreFile);
+    main.addEventListener('click', (event) => {
+      const toggle = event.target.closest('[data-privacy-toggle]');
+      if (!toggle) return;
+      event.preventDefault();
+      togglePrivacyMode();
+    });
 
+    applyPrivacyState();
     renderApp({ scrollTop: false });
     if (!loadError && !storageOk) {
       setTimeout(() => showToast('无法写入本地存储，数据可能无法保存'), 350);

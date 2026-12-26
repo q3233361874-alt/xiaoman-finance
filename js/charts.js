@@ -96,6 +96,10 @@
     );
   }
 
+  function hiddenAmount() {
+    return '••••';
+  }
+
   function frame(height, scale, options) {
     const opts = options || {};
     const plotTop = opts.plotTop == null ? 14 : opts.plotTop;
@@ -106,13 +110,14 @@
     const plotH = height - plotTop - plotBottom;
     const x = (index) => left + (index + 0.5) * (plotW / 12);
     const y = (value) => plotTop + ((scale.max - value) / (scale.max - scale.min)) * plotH;
+    const formatTick = opts.tickFormatter || ((value) => Store.formatCompact(value));
 
     let parts = '';
     for (const tick of scale.ticks) {
       const yy = y(tick);
       const isZero = Math.abs(tick) < 1e-6;
       parts += `<line x1="${left}" y1="${yy.toFixed(2)}" x2="${W - right}" y2="${yy.toFixed(2)}" stroke="${isZero ? PALETTE.zero : PALETTE.grid}" stroke-width="${isZero ? 1.1 : 1}"${isZero ? ' stroke-dasharray="3 4"' : ''}/>`;
-      parts += `<text x="${left - 8}" y="${(yy + 3.6).toFixed(2)}" text-anchor="end" class="chart-tick">${escapeHtml(Store.formatCompact(tick))}</text>`;
+      parts += `<text x="${left - 8}" y="${(yy + 3.6).toFixed(2)}" text-anchor="end" class="chart-tick">${escapeHtml(formatTick(tick))}</text>`;
     }
     for (let month = 0; month < 12; month++) {
       parts += `<text x="${x(month).toFixed(2)}" y="${height - 8}" text-anchor="middle" class="chart-tick chart-x">${month + 1}月</text>`;
@@ -129,7 +134,8 @@
     );
   }
 
-  function cashflowChart(state, year) {
+  function cashflowChart(state, year, options) {
+    const privacy = !!(options && options.privacy);
     const keys = monthKeys(year);
     const rows = keys.map((ym) => {
       const month = state.months[ym];
@@ -142,7 +148,11 @@
 
     const max = Math.max(0, ...rows.map((row) => Math.max(row.income, row.expense)));
     const scale = makeScale(0, max, 4);
-    const f = frame(212, scale, { plotTop: 14, plotBottom: 26 });
+    const f = frame(212, scale, {
+      plotTop: 14,
+      plotBottom: 26,
+      tickFormatter: privacy ? hiddenAmount : null,
+    });
     const slot = f.plotW / 12;
     const inner = Math.min(slot * 0.72, 22);
     const gap = 2.5;
@@ -164,12 +174,14 @@
         innerSvg += `<path d="${roundedTopBar(expenseX, baseline - expenseHeight, barW, expenseHeight, 3.2)}" fill="${PALETTE.expense}"/>`;
       }
       if (row.recorded) {
-        const detail = `${Store.monthLabel(row.ym)}：收入 ${Store.formatMoney(row.income)}，支出 ${Store.formatMoney(row.expense)}`;
+        const detail = privacy
+          ? `${Store.monthLabel(row.ym)}：金额已隐藏`
+          : `${Store.monthLabel(row.ym)}：收入 ${Store.formatMoney(row.income)}，支出 ${Store.formatMoney(row.expense)}`;
         bars += `<g><title>${escapeHtml(detail)}</title>${innerSvg}</g>`;
       }
     });
 
-    const label = `${year} 年每月收入与支出对比`;
+    const label = privacy ? `${year} 年每月收入与支出对比（隐私模式，金额已隐藏）` : `${year} 年每月收入与支出对比`;
     return wrapSvg(f.height, label, f.parts + bars);
   }
 
@@ -196,6 +208,7 @@
 
   function lineChart(state, year, options) {
     const opts = options || {};
+    const privacy = !!opts.privacy;
     const keys = monthKeys(year);
     const values = keys.map((ym) => {
       if (!state.months[ym]) return null;
@@ -209,7 +222,11 @@
     const domain = computeDomain(values, !!opts.includeZero, 0.14);
     if (!domain) return '';
     const scale = makeScale(domain.min, domain.max, 4);
-    const f = frame(opts.height || 204, scale, { plotTop: 16, plotBottom: 26 });
+    const f = frame(opts.height || 204, scale, {
+      plotTop: 16,
+      plotBottom: 26,
+      tickFormatter: privacy ? hiddenAmount : null,
+    });
     const baseline = f.y(0);
 
     let body = f.parts;
@@ -250,32 +267,38 @@
     for (let i = 0; i < 12; i++) {
       if (values[i] == null) continue;
       const pointColor = opts.pointColor ? opts.pointColor(values[i]) : color;
-      const detail = `${Store.monthLabel(keys[i])}：${opts.formatValue ? opts.formatValue(values[i]) : Store.formatMoney(values[i])}`;
+      const detail = privacy
+        ? `${Store.monthLabel(keys[i])}：金额已隐藏`
+        : `${Store.monthLabel(keys[i])}：${opts.formatValue ? opts.formatValue(values[i]) : Store.formatMoney(values[i])}`;
       body += `<g><title>${escapeHtml(detail)}</title><circle cx="${f.x(i).toFixed(2)}" cy="${f.y(values[i]).toFixed(2)}" r="3.8" fill="${pointColor}" stroke="${PALETTE.surface}" stroke-width="1.7"/></g>`;
     }
 
     return wrapSvg(f.height, opts.label || `${year} 年趋势图`, body, defs);
   }
 
-  function surplusChart(state, year) {
+  function surplusChart(state, year, options) {
+    const privacy = !!(options && options.privacy);
     return lineChart(state, year, {
       includeZero: true,
+      privacy,
       color: PALETTE.surplus,
       gradientId: 'area-surplus',
       height: 204,
-      label: `${year} 年每月结余趋势`,
+      label: privacy ? `${year} 年每月结余趋势（隐私模式，金额已隐藏）` : `${year} 年每月结余趋势`,
       getValue: (summary) => summary.surplus,
       pointColor: (value) => (value < 0 ? PALETTE.surplusNeg : PALETTE.surplus),
     });
   }
 
-  function netWorthChart(state, year) {
+  function netWorthChart(state, year, options) {
+    const privacy = !!(options && options.privacy);
     return lineChart(state, year, {
       includeZero: false,
+      privacy,
       color: PALETTE.netWorth,
       gradientId: 'area-networth',
       height: 204,
-      label: `${year} 年净资产变化`,
+      label: privacy ? `${year} 年净资产变化（隐私模式，金额已隐藏）` : `${year} 年净资产变化`,
       getValue: (summary) => summary.netWorth,
     });
   }
@@ -292,7 +315,8 @@
     return `M ${sx.toFixed(2)} ${sy.toFixed(2)} A ${radius} ${radius} 0 ${large} 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
   }
 
-  function allocationChart(state, year) {
+  function allocationChart(state, year, options) {
+    const privacy = !!(options && options.privacy);
     const months = Store.yearRecordedMonths(state, year);
     const latestMonth = months.length ? months[months.length - 1] : null;
     if (!latestMonth) return { svg: '', latestMonth: null, cash: 0, investment: 0, totalAssets: 0, cashRatio: 0, investmentRatio: 0 };
@@ -321,8 +345,10 @@
         slices += `<path d="${arcPath(cx, cy, radius, cashAngle, 360)}" fill="none" stroke="${PALETTE.investment}" stroke-width="${stroke}" stroke-linecap="butt"/>`;
       }
     }
-    const centerValue = totalAssets > 0 ? Store.formatCompact(totalAssets, { symbol: true }) : '—';
-    const label = `${Store.monthLabel(latestMonth)} 资产结构：现金资产 ${Store.formatPercent(cashRatio, 1)}，投资资产 ${Store.formatPercent(investmentRatio, 1)}`;
+    const centerValue = privacy ? '已隐藏' : (totalAssets > 0 ? Store.formatCompact(totalAssets, { symbol: true }) : '—');
+    const label = privacy
+      ? `${Store.monthLabel(latestMonth)} 资产结构（隐私模式，金额与占比已隐藏）`
+      : `${Store.monthLabel(latestMonth)} 资产结构：现金资产 ${Store.formatPercent(cashRatio, 1)}，投资资产 ${Store.formatPercent(investmentRatio, 1)}`;
     const svg =
       `<svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="${escapeHtml(label)}">` +
       baseRing +
