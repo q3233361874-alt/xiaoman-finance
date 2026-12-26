@@ -2122,6 +2122,10 @@ main.page-enter {
   backdrop-filter: blur(18px) saturate(1.4);
 }
 
+.tabbar[hidden] {
+  display: none;
+}
+
 .tab {
   display: flex;
   flex-direction: column;
@@ -2573,6 +2577,185 @@ dialog.sheet-dialog::backdrop {
 
 .month-option.is-selected small {
   font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ */
+/* Storage safety: recovery screen & save failure banner               */
+/* ------------------------------------------------------------------ */
+
+.save-failure-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-color: #f2d9d1;
+  background: var(--coral-50);
+}
+
+.save-failure-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--coral-600);
+}
+
+.save-failure-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.save-failure-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.save-failure-body strong {
+  display: block;
+  color: var(--coral-700);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.save-failure-body p {
+  margin-top: 4px;
+  color: #8f6253;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.save-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.save-failure-button {
+  min-height: 44px;
+  padding: 0 12px;
+  border-color: #efcfc4;
+  border-radius: 12px;
+  background: #fff9f6;
+  color: #8f4a3b;
+  font-size: 12px;
+  gap: 5px;
+}
+
+.save-failure-button .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.save-failure-button:hover {
+  background: #fff3ed;
+}
+
+.recovery-page {
+  gap: 14px;
+}
+
+.recovery-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-color: #f2d9d1;
+  background: linear-gradient(180deg, #fffaf7 0%, var(--surface) 100%);
+}
+
+.recovery-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: var(--coral-50);
+  color: var(--coral-600);
+}
+
+.recovery-icon .icon {
+  width: 21px;
+  height: 21px;
+}
+
+.recovery-card h2 {
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.recovery-reason {
+  margin-top: 6px;
+  color: var(--coral-700);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+.recovery-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+}
+
+.recovery-guide h3 {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.recovery-guide h3 + p,
+.recovery-guide h3 + ol {
+  margin-top: -2px;
+}
+
+.recovery-guide p,
+.recovery-guide li {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.recovery-guide ol {
+  margin-left: 18px;
+}
+
+.recovery-guide li + li {
+  margin-top: 5px;
+}
+
+.recovery-guide code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font-family: var(--number-font);
+  font-size: 11.5px;
+}
+
+.recovery-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 2px;
+}
+
+.recovery-note {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted) !important;
+  font-size: 11.5px !important;
+  line-height: 1.6 !important;
+}
+
+.recovery-foot {
+  margin: 0 8px;
+  color: var(--muted-2);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
 }
 
 /* ------------------------------------------------------------------ */

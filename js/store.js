@@ -601,23 +601,92 @@
     }
   }
 
+  function makeStorageError(code, message, cause) {
+    const error = new Error(message);
+    error.name = 'XiaomanStorageError';
+    error.code = code;
+    error.userMessage = message;
+    if (cause) error.cause = cause;
+    return error;
+  }
+
+  function describeStorageError(error) {
+    if (error && typeof error.userMessage === 'string' && error.userMessage) return error.userMessage;
+    const name = error && error.name;
+    const code = Number(error && error.code);
+    if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || code === 22 || code === 1014) {
+      return '浏览器本地存储空间不足';
+    }
+    if (name === 'SecurityError' || code === 18) {
+      return '浏览器禁止访问本地存储，请检查隐私模式或站点存储权限';
+    }
+    return '浏览器本地存储写入失败';
+  }
+
+  /*
+   * Throws a XiaomanStorageError when existing data cannot be read or validated.
+   * Callers must not treat this as an empty ledger: the original value is left
+   * untouched so an explicit restore can replace it later.
+   */
   function loadState() {
-    if (typeof localStorage === 'undefined') return createInitialState();
+    if (typeof localStorage === 'undefined') {
+      throw makeStorageError('unavailable', '当前环境不支持浏览器本地存储，无法读取账本');
+    }
+    let raw;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createInitialState();
-      return normalizeState(JSON.parse(raw));
+      raw = localStorage.getItem(STORAGE_KEY);
     } catch (err) {
-      return createInitialState();
+      throw makeStorageError('read-failed', '浏览器拒绝读取本地存储，请检查隐私模式或站点存储权限', err);
+    }
+    if (raw == null || raw === '') return createInitialState();
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      throw makeStorageError('invalid-json', '本机账本数据无法解析，可能已损坏', err);
+    }
+    if (!isPlainObject(parsed) || parsed.app !== APP_ID) {
+      throw makeStorageError('not-app-data', '本地存储中的内容不是小满账本数据');
+    }
+    if (parsed.schemaVersion !== SCHEMA_VERSION) {
+      throw makeStorageError(
+        'unsupported-version',
+        Number(parsed.schemaVersion) > SCHEMA_VERSION
+          ? '本机账本数据来自更新版本的小满账本，请先更新应用'
+          : '本机账本数据版本不受支持'
+      );
+    }
+    try {
+      return normalizeState(parsed);
+    } catch (err) {
+      throw makeStorageError('invalid-data', '本机账本数据格式异常，无法读取', err);
     }
   }
 
   function saveState(state, date) {
     const stamp = nowISO(date);
+    const previousUpdatedAt = state.updatedAt;
     state.updatedAt = stamp;
-    if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
+    try {
+      if (typeof localStorage === 'undefined') {
+        throw makeStorageError('unavailable', '当前环境不支持浏览器本地存储，无法保存');
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
+    } catch (err) {
+      state.updatedAt = previousUpdatedAt;
+      if (err && err.name === 'XiaomanStorageError') throw err;
+      const name = err && err.name;
+      const code = Number(err && err.code);
+      if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || code === 22 || code === 1014) {
+        throw makeStorageError('quota', '浏览器本地存储空间不足', err);
+      }
+      if (name === 'SecurityError' || code === 18) {
+        throw makeStorageError('blocked', '浏览器禁止写入本地存储，请检查隐私模式或站点存储权限', err);
+      }
+      throw makeStorageError('write-failed', `写入本地存储失败${err && err.message ? '：' + err.message : ''}`, err);
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -738,6 +807,7 @@
     parseAmountToCents,
     normalizeState,
     storageAvailable,
+    describeStorageError,
     loadState,
     saveState,
     buildBackup,

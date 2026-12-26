@@ -7,7 +7,7 @@
   const Store = globalThis.XiaomanStore;
   const Charts = globalThis.XiaomanCharts;
   const Export = globalThis.XiaomanExport;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
 
   const main = document.getElementById('main');
   const tabbar = document.getElementById('tabbar');
@@ -65,7 +65,15 @@
   const SAVED_TIMEOUT = 30000;
   const RECENT_BACKUP_DAYS = 30;
 
-  let state = Store.loadState();
+  let state;
+  let loadError = null;
+  try {
+    state = Store.loadState();
+  } catch (err) {
+    loadError = err;
+    state = Store.createInitialState();
+    console.error('读取本地账本失败', err);
+  }
   let storageOk = Store.storageAvailable();
   let swState = 'checking';
   let currentRoute = { name: 'home' };
@@ -73,6 +81,7 @@
   let pendingSave = false;
   let saveTimer = null;
   let saveErrorToastShown = false;
+  let lastSaveError = null;
   let toastTimer = null;
   let toastRemoveTimer = null;
   let pendingScrollTarget = null;
@@ -147,9 +156,17 @@
     }, 3200);
   }
 
+  function loadErrorMessage() {
+    return loadError ? Store.describeStorageError(loadError) : '本机账本数据无法读取';
+  }
+
+  function saveErrorMessage() {
+    return lastSaveError ? Store.describeStorageError(lastSaveError) : '浏览器本地存储当前不可用';
+  }
+
   function showPersistedToast(ok, successMessage) {
     if (ok) showToast(successMessage);
-    else showToast('保存失败：浏览器本地存储当前不可用');
+    else showToast(`保存失败：${saveErrorMessage()}`);
   }
 
   /* ------------------------------------------------------------------ */
@@ -157,11 +174,19 @@
   /* ------------------------------------------------------------------ */
 
   function persistState() {
-    if (!storageOk) return false;
+    if (loadError || !state) return false;
     try {
       Store.saveState(state);
+      storageOk = true;
+      lastSaveError = null;
+      saveErrorToastShown = false;
+      pendingSave = false;
+      clearTimeout(saveTimer);
+      saveTimer = null;
       return true;
     } catch (err) {
+      storageOk = false;
+      lastSaveError = err;
       console.error('保存失败', err);
       return false;
     }
@@ -187,14 +212,6 @@
   }
 
   function scheduleMonthSave() {
-    if (!storageOk) {
-      setSaveStatus('unavailable');
-      if (!saveErrorToastShown) {
-        saveErrorToastShown = true;
-        showToast('浏览器本地存储不可用，数据暂时无法保存');
-      }
-      return;
-    }
     pendingSave = true;
     setSaveStatus('saving');
     clearTimeout(saveTimer);
@@ -205,22 +222,95 @@
     clearTimeout(saveTimer);
     saveTimer = null;
     if (!pendingSave) return true;
-    pendingSave = false;
     if (monthCtx && monthCtx.exists) {
       monthCtx.model.updatedAt = Store.nowISO();
     }
     const ok = persistState();
     if (ok) {
-      saveErrorToastShown = false;
       setSaveStatus('saved', monthCtx && monthCtx.exists ? monthCtx.model.updatedAt : Store.nowISO());
     } else {
       setSaveStatus('error');
       if (!saveErrorToastShown) {
         saveErrorToastShown = true;
-        showToast('保存失败，请检查浏览器的本地存储权限');
+        showToast(`保存失败：${saveErrorMessage()}`);
       }
     }
+    syncSaveFailureAlert();
     return ok;
+  }
+
+  function saveAlertInfo() {
+    if (loadError) return null;
+    if (storageOk && !lastSaveError) return null;
+    if (lastSaveError) {
+      return {
+        title: pendingSave ? '保存失败，本次修改尚未写入本机' : '保存失败，本地存储暂不可写',
+        message: `${saveErrorMessage()}。请先不要关闭页面，尽快导出备份，再检查存储空间或站点存储权限后重试。`,
+      };
+    }
+    return {
+      title: '本地存储不可用，修改可能无法保存',
+      message: '浏览器本地存储当前不可用，请检查隐私模式或站点存储权限，并尽快导出备份。',
+    };
+  }
+
+  function syncSaveFailureAlert() {
+    if (loadError) return;
+    const existing = document.getElementById('save-failure-alert');
+    if (currentRoute.name === 'settings') {
+      if (existing) existing.remove();
+      return;
+    }
+    const info = saveAlertInfo();
+    const stack = main.querySelector('.view-stack');
+    if (!info || !stack) {
+      if (existing) existing.remove();
+      return;
+    }
+    let alert = existing;
+    if (!alert) {
+      alert = document.createElement('section');
+      alert.id = 'save-failure-alert';
+      stack.prepend(alert);
+    } else if (alert.parentNode !== stack) {
+      stack.prepend(alert);
+    }
+    alert.className = 'card save-failure-card';
+    alert.setAttribute('role', 'alert');
+    alert.innerHTML = `<span class="save-failure-icon">${icon('info')}</span>
+      <div class="save-failure-body">
+        <strong>${escapeHtml(info.title)}</strong>
+        <p>${escapeHtml(info.message)}</p>
+        <div class="save-failure-actions">
+          <button type="button" class="btn save-failure-button" data-save-retry>${icon('refresh')} 重试保存</button>
+          <button type="button" class="btn save-failure-button" data-backup-now>${icon('download')} 先导出备份</button>
+        </div>
+      </div>`;
+    const retryButton = alert.querySelector('[data-save-retry]');
+    if (retryButton) retryButton.addEventListener('click', retrySave);
+    const backupButton = alert.querySelector('[data-backup-now]');
+    if (backupButton) backupButton.addEventListener('click', handleExportBackup);
+  }
+
+  function retrySave() {
+    if (loadError) return;
+    if (pendingSave) {
+      const ok = flushSave();
+      showToast(ok ? '已重新保存到本机' : `仍无法保存：${saveErrorMessage()}`);
+      return;
+    }
+    storageOk = Store.storageAvailable();
+    if (storageOk) {
+      lastSaveError = null;
+      saveErrorToastShown = false;
+      if (monthCtx) {
+        setSaveStatus(monthCtx.exists ? 'saved' : 'idle', monthCtx.exists ? monthCtx.model.updatedAt : undefined);
+      }
+      showToast('本地存储已恢复，可以继续保存');
+    } else {
+      showToast(`仍无法写入本地存储：${saveErrorMessage()}`);
+    }
+    syncSaveFailureAlert();
   }
 
   /* ------------------------------------------------------------------ */
@@ -297,6 +387,7 @@
     else if (route.name === 'month') title = `月度记录 ${Store.monthLabel(route.ym)} · 小满账本`;
     else if (route.name === 'stats') title = `${route.year}年统计 · 小满账本`;
     else if (route.name === 'settings') title = '设置 · 小满账本';
+    else if (route.name === 'recovery') title = '数据安全 · 小满账本';
     document.title = title;
   }
 
@@ -572,7 +663,9 @@
 
   function renderMonthHtml(ctx) {
     const summary = Store.summarizeMonth(state, ctx.model);
-    const initialSaveKind = !storageOk ? 'unavailable' : (ctx.exists ? 'saved' : 'idle');
+    const initialSaveKind = lastSaveError
+      ? 'error'
+      : (pendingSave ? 'saving' : (!storageOk ? 'unavailable' : (ctx.exists ? 'saved' : 'idle')));
     const saveChip = `<span class="save-chip" id="save-status">${saveChipContent(initialSaveKind, ctx.exists ? ctx.model.updatedAt : null)}</span>`;
     const incomeText = Store.formatNumberInput(ctx.model.income || 0);
 
@@ -1095,12 +1188,12 @@
         </details>`
       : '';
 
-    const storageWarning = !storageOk
+    const storageWarning = (!storageOk || lastSaveError)
       ? `<div class="card warning-card" role="alert">
           <span class="warning-icon">${icon('info')}</span>
           <div>
-            <strong>当前浏览器无法写入本地存储</strong>
-            <p>关闭页面后本次修改可能会丢失。请检查隐私模式或站点存储权限，并尽快导出备份。</p>
+            <strong>${lastSaveError ? '最近一次保存失败' : '当前浏览器无法写入本地存储'}</strong>
+            <p>${lastSaveError ? `原因：${escapeHtml(saveErrorMessage())}。` : ''}关闭页面后未保存的修改可能会丢失。请检查隐私模式、站点存储权限或存储空间，并尽快导出备份。</p>
           </div>
         </div>`
       : '';
@@ -1163,7 +1256,7 @@
               <p>无需账号，不上传云端，也不连接银行或支付平台。</p>
             </div>
           </div>
-          <p class="local-note">清理 Safari 网站数据、删除主屏幕 App 或更换设备，都可能导致本机记录丢失。请定期导出备份，把 JSON 文件保存到“文件”或 iCloud。</p>
+          <p class="local-note">清理 Safari 网站数据、删除主屏幕 App 或更换设备，都可能导致本机记录丢失。请定期导出 JSON 备份到“文件”或 iCloud；如果应用提示无法读取数据，请先用 JSON 备份恢复，不要清理网站数据。</p>
           <div class="status-row">
             <span class="status-chip ${storageOk ? 'ok' : 'warn'}"><i></i>${storageOk ? '本地存储正常' : '本地存储不可用'}</span>
             <span class="status-chip ${swClass()}" data-sw-status><i></i>${swLabel()}</span>
@@ -1317,7 +1410,7 @@
         sheet.close();
         closeAllDialogs();
         renderApp({ scrollTop: false });
-        showToast('保存失败：浏览器本地存储当前不可用');
+        showToast(`保存失败：${saveErrorMessage()}`);
         return;
       }
       sheet.close();
@@ -1348,7 +1441,7 @@
             sheet.close();
             closeAllDialogs();
             renderApp({ scrollTop: false });
-            showToast('保存失败：浏览器本地存储当前不可用');
+            showToast(`保存失败：${saveErrorMessage()}`);
             return;
           }
           sheet.close();
@@ -1375,7 +1468,7 @@
                 sheet.close();
                 closeAllDialogs();
                 renderApp({ scrollTop: false });
-                showToast('保存失败：浏览器本地存储当前不可用');
+                showToast(`保存失败：${saveErrorMessage()}`);
                 return;
               }
               sheet.close();
@@ -1408,7 +1501,7 @@
                 sheet.close();
                 closeAllDialogs();
                 renderApp({ scrollTop: false });
-                showToast('保存失败：浏览器本地存储当前不可用');
+                showToast(`保存失败：${saveErrorMessage()}`);
                 return;
               }
               sheet.close();
@@ -1455,11 +1548,13 @@
       const fileName = `小满账本_备份_${Store.timestampForFile(now)}.json`;
       const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
       downloadBlob(blob, fileName);
+      const previousBackupAt = state.settings.lastBackupAt;
       state.settings.lastBackupAt = now.toISOString();
       const saved = persistState();
+      if (!saved) state.settings.lastBackupAt = previousBackupAt;
       renderApp({ scrollTop: false });
       if (saved) showToast('备份文件已生成，请在下载中妥善保存');
-      else showToast('备份已生成，但无法记录备份时间');
+      else showToast(`备份文件已生成，但无法记录备份时间：${saveErrorMessage()}`);
     } catch (err) {
       console.error('备份导出失败', err);
       openNotice({ title: '备份失败', message: '生成备份文件时出现问题，请稍后再试。' });
@@ -1468,34 +1563,41 @@
 
   function openRestoreConfirm(parsed) {
     const meta = parsed.meta;
-    const currentMonths = Store.recordedMonths(state).length;
+    const recovering = !!loadError;
+    const currentMonths = recovering ? 0 : Store.recordedMonths(state).length;
     const exportedAt = meta.exportedAt ? Store.formatDateTime(meta.exportedAt) : '未知';
     const range = meta.firstMonth
       ? (meta.firstMonth === meta.lastMonth ? Store.monthLabel(meta.firstMonth) : `${Store.monthLabel(meta.firstMonth)} 至 ${Store.monthLabel(meta.lastMonth)}`)
       : '暂无月度记录';
     const archivedCount = meta.archivedCount || 0;
+    const replaceHtml = recovering
+      ? '<p>恢复会替换这台设备上原有的账本数据（当前数据无法读取）。</p><p class="confirm-warning">如果这不是你确认要恢复的备份，请先取消。</p>'
+      : `<p>恢复会替换这台设备上的全部数据（当前有 ${currentMonths} 条月度记录）。</p>${currentMonths > 0 ? '<p class="confirm-warning">如需保留当前数据，请先取消并导出备份。</p>' : ''}`;
 
     openConfirm({
-      title: '恢复这个备份？',
+      title: recovering ? '用备份恢复账本？' : '恢复这个备份？',
       messageHtml: `<div class="restore-meta">
           <div><span>备份导出时间</span><strong>${escapeHtml(exportedAt)}</strong></div>
           <div><span>月度记录</span><strong>${meta.monthCount} 条</strong><small>${escapeHtml(range)}</small></div>
           <div><span>账户</span><strong>${meta.accountCount} 个使用中${archivedCount ? `，${archivedCount} 个已归档` : ''}</strong></div>
         </div>
-        <p>恢复会替换这台设备上的全部数据（当前有 ${currentMonths} 条月度记录）。</p>
-        ${currentMonths > 0 ? '<p class="confirm-warning">如需保留当前数据，请先取消并导出备份。</p>' : ''}`,
+        ${replaceHtml}`,
       confirmLabel: '替换并恢复',
       cancelLabel: '取消',
       onConfirm: () => {
         cancelPendingSave();
         const snapshot = Store.clone(state);
+        const previousLoadError = loadError;
         const restored = parsed.state;
         if (!restored.settings) restored.settings = {};
         restored.settings.lastBackupAt = Store.nowISO();
         state = restored;
+        loadError = null;
         if (!persistState()) {
           state = snapshot;
-          showToast('恢复失败：无法写入本地存储');
+          loadError = previousLoadError;
+          renderApp({ scrollTop: false });
+          showToast(`恢复失败：${saveErrorMessage()}`);
           return;
         }
         monthCtx = null;
@@ -1553,12 +1655,90 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Recovery screen                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function renderRecoveryHtml() {
+    return `${topbar('数据安全', `<span class="today-chip">${icon('shield')} 只读保护</span>`)}
+      <div class="view-stack recovery-page">
+        <section class="card recovery-card" role="alert">
+          <span class="recovery-icon">${icon('info')}</span>
+          <div>
+            <h2>暂时无法读取本地账本</h2>
+            <p class="recovery-reason">${escapeHtml(loadErrorMessage())}</p>
+          </div>
+        </section>
+        <section class="card recovery-guide">
+          <h3>原有数据没有被自动清空</h3>
+          <p>应用没有创建或保存空账本，也没有覆盖这台设备上原有的本地数据。请先不要清理浏览器网站数据，也不要删除主屏幕 App。</p>
+          <h3>用 JSON 备份恢复</h3>
+          <ol>
+            <li>准备之前从“设置 → 导出数据备份”保存的 <code>.json</code> 备份文件。</li>
+            <li>点击“选择 JSON 备份并恢复”，确认备份的导出时间和记录数量后再恢复。</li>
+            <li>恢复会替换这台设备上原有的账本；恢复成功后请立刻再导出一份新的备份。</li>
+          </ol>
+          <div class="recovery-actions">
+            <button type="button" class="btn btn-primary btn-block" data-recovery-action="restore">${icon('upload')} 选择 JSON 备份并恢复</button>
+            <button type="button" class="btn btn-soft btn-block" data-recovery-action="retry">${icon('refresh')} 重新读取本地账本</button>
+          </div>
+          <p class="recovery-note">如果暂时没有备份，请先不要清理浏览器数据；可以检查是否处于无痕模式或当前站点存储被禁用，然后再点“重新读取本地账本”。</p>
+        </section>
+        <p class="recovery-foot">备份文件通常在“文件”或 iCloud 中，文件名以“小满账本_备份_”开头。</p>
+      </div>`;
+  }
+
+  function mountRecovery() {
+    const restoreButton = main.querySelector('[data-recovery-action="restore"]');
+    if (restoreButton) restoreButton.addEventListener('click', () => {
+      if (restoreFileInput) restoreFileInput.click();
+    });
+    const retryButton = main.querySelector('[data-recovery-action="retry"]');
+    if (retryButton) retryButton.addEventListener('click', retryLoadState);
+  }
+
+  function retryLoadState() {
+    try {
+      const next = Store.loadState();
+      state = next;
+      loadError = null;
+      storageOk = Store.storageAvailable();
+      lastSaveError = null;
+      saveErrorToastShown = false;
+      cancelPendingSave();
+      renderApp({ scrollTop: false });
+      showToast('已重新读取本地账本');
+    } catch (err) {
+      loadError = err;
+      console.error('重新读取本地账本失败', err);
+      renderApp({ scrollTop: false });
+      showToast(`仍无法读取本地账本：${loadErrorMessage()}`);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* App shell                                                           */
   /* ------------------------------------------------------------------ */
 
   function renderApp(options) {
     const opts = options || {};
     closeAllDialogs();
+
+    if (loadError) {
+      currentRoute = { name: 'recovery' };
+      monthCtx = null;
+      tabbar.innerHTML = '';
+      tabbar.hidden = true;
+      main.innerHTML = renderRecoveryHtml();
+      mountRecovery();
+      updateDocumentTitle(currentRoute);
+      main.classList.remove('page-enter');
+      void main.offsetWidth;
+      main.classList.add('page-enter');
+      if (opts.scrollTop !== false) window.scrollTo(0, 0);
+      return;
+    }
+
+    tabbar.hidden = false;
     const route = parseRoute();
     currentRoute = route;
 
@@ -1585,6 +1765,7 @@
     main.classList.remove('page-enter');
     void main.offsetWidth;
     main.classList.add('page-enter');
+    syncSaveFailureAlert();
 
     if (pendingScrollTarget) {
       const target = document.getElementById(pendingScrollTarget);
@@ -1651,8 +1832,8 @@
     if (restoreFileInput) restoreFileInput.addEventListener('change', handleRestoreFile);
 
     renderApp({ scrollTop: false });
-    if (!storageOk) {
-      setTimeout(() => showToast('浏览器本地存储不可用，数据可能无法保存'), 350);
+    if (!loadError && !storageOk) {
+      setTimeout(() => showToast('无法写入本地存储，数据可能无法保存'), 350);
     }
     registerServiceWorker();
   }

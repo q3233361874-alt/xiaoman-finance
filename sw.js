@@ -2,7 +2,7 @@
  * 小满账本 · Service Worker
  * 发布新版本时请修改 CACHE_VERSION，让旧的应用壳缓存自动清理。
  */
-const CACHE_VERSION = 'xiaoman-v1.0.0';
+const CACHE_VERSION = 'xiaoman-v1.1.0';
 const APP_SHELL = [
   './index.html',
   './css/styles.css',
