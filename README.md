@@ -10,6 +10,13 @@
 
 > 重要：这是一套纯静态网页，没有构建步骤，可以直接部署到任意 HTTPS 静态托管。要在 iPhone 上安装并离线使用，必须先通过 HTTPS 地址访问（详见下文）。
 
+## 在线使用
+
+- 应用地址：<https://q3233361874-alt.github.io/xiaoman-finance/>
+- 源码仓库：<https://github.com/q3233361874-alt/xiaoman-finance>
+
+这是已经部署好的 GitHub Pages 地址，直接用 iPhone Safari 打开即可（安装步骤见下文）。
+
 ## 功能
 
 - **首页仪表盘**：当前总资产、总负债、净资产、本月收入/支出/结余、投资资产占比、本月投资盈亏、备份提醒。
@@ -52,7 +59,7 @@ Service Worker 只在 `https://` 或 `http://localhost` / `http://127.0.0.1` 下
 
 ## 部署到 HTTPS
 
-推荐方式任选其一：
+当前已部署在 GitHub Pages，分支 `main`、目录根路径，HTTPS 已启用。若要自行重新部署，推荐方式任选其一：
 
 1. **GitHub Pages**：新建仓库，把 `index.html`、`manifest.webmanifest`、`sw.js`、`css/`、`js/`、`icons/` 上传到仓库根目录；在仓库 `Settings → Pages` 选择 `Deploy from a branch`、`main`、`/ (root)`，等待发布后得到 `https://<你的用户名>.github.io/<仓库名>/`。
 2. **Netlify Drop / Cloudflare Pages / Vercel**：将解压后的应用文件夹上传或拖入对应平台，使用平台分配的 HTTPS 域名。
@@ -63,7 +70,7 @@ Service Worker 只在 `https://` 或 `http://localhost` / `http://127.0.0.1` 下
 
 ## 在 iPhone Safari 添加到主屏幕
 
-1. 先用手机 **Safari**（不要用微信、QQ 等内置浏览器）打开你部署好的 HTTPS 地址。
+1. 先用手机 **Safari**（不要用微信、QQ 等内置浏览器）打开上方的在线使用地址（`https://q3233361874-alt.github.io/xiaoman-finance/`）。
 2. 第一次在 Safari 打开时保持联网，等待页面完整加载。
 3. 点击 Safari 底部的 **分享** 按钮（方框加向上箭头）。
 4. 向上滑动菜单，点击 **添加到主屏幕**。
