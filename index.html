@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#F5F2EA">
+  <meta name="description" content="小满账本：每月底 5 分钟记录收支与账户余额的本地个人财务应用。">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="application-name" content="小满账本">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="小满账本">
+  <title>小满账本</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preload" href="js/app.js" as="script">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/styles.css">
+  <script>document.documentElement.classList.remove('no-js');</script>
+  <script src="js/store.js" defer></script>
+  <script src="js/xlsx.js" defer></script>
+  <script src="js/export-builder.js" defer></script>
+  <script src="js/charts.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <main class="page" id="main" aria-live="off"></main>
+    <nav class="tabbar" id="tabbar" aria-label="主导航"></nav>
+  </div>
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <input type="file" id="restore-file-input" class="visually-hidden-file" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+  <noscript>
+    <div class="noscript-message">
+      <h1>需要开启 JavaScript</h1>
+      <p>小满账本需要 JavaScript 才能在本地完成记账、统计和导出。请在 Safari 设置中允许网站使用 JavaScript，然后刷新页面。</p>
+    </div>
+  </noscript>
+</body>
+</html>
